@@ -1,0 +1,89 @@
+name: Build Stellarium for Android
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  android-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Install system tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git cmake ninja-build python3-pip openjdk-21-jdk-headless
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          yes | sdkmanager --licenses
+
+      - name: Install aqtinstall
+        run: python3 -m pip install --user aqtinstall
+
+      - name: Install Qt for Android and host Qt tools
+        run: |
+          mkdir -p "$HOME/opt/qt-android"
+          "$HOME/.local/bin/aqt" install-qt all_os android 6.10.2 android_arm64_v8a \
+            -O "$HOME/opt/qt-android" --autodesktop \
+            -m qtcharts qtpositioning qtserialport qtmultimedia qtimageformats
+
+      - name: Checkout official Stellarium source
+        run: |
+          git clone --depth 1 https://github.com/Stellarium/stellarium.git stellarium-src
+
+      - name: Configure Android build
+        working-directory: stellarium-src
+        env:
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_NDK_HOME }}
+        run: |
+          QT_ROOT="$HOME/opt/qt-android/6.10.2"
+          QT_ANDROID="$QT_ROOT/android_arm64_v8a"
+          QT_HOST="$QT_ROOT/gcc_64"
+          cmake -S . -B build/android -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_ANDROID;$QT_HOST" \
+            -DQt6LinguistTools_DIR="$QT_HOST/lib/cmake/Qt6LinguistTools" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-28 \
+            -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
+            -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
+            -DENABLE_TESTING=OFF
+
+      - name: Build APK
+        working-directory: stellarium-src
+        run: cmake --build build/android --parallel 2
+
+      - name: Find APK
+        id: apk
+        working-directory: stellarium-src
+        run: |
+          APK="$(find build/android -type f -name '*.apk' | head -n 1)"
+          if [ -z "$APK" ]; then
+            echo "No APK was produced. Check the configure/build logs."
+            exit 1
+          fi
+          echo "path=$APK" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stellarium-android-arm64
+          path: stellarium-src/${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+          retention-days: 14
