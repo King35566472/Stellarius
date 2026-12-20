@@ -1,8 +1,4 @@
-name: Build Stellarium for Android
-
-on:
-  workflow_dispatch:
-  push:
+push:
     branches: [ main ]
 
 permissions:
